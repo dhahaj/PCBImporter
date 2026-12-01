@@ -1,5 +1,5 @@
 """
-Altium PCB Importer - Fusion 360 add-in.
+PCB Importer - Fusion 360 add-in.
 
 Adds "Import Altium PCB" to Design > Solid > Insert. Opens a binary
 Altium .PcbDoc and builds a 3D model: extruded board with holes and cutouts,
@@ -386,7 +386,7 @@ def run(context):
             ctrl = panel.controls.addCommand(cmd_def)
             ctrl.isPromoted = True
     except Exception:
-        _err("Altium importer failed to load:\n")
+        _err("PCB importer failed to load:\n")
 
 
 def stop(context):

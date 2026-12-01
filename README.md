@@ -41,10 +41,10 @@ With copper on, the FR-4 core fills the space between the two copper layers, so 
 
 ## Install
 
-1. Download or clone this folder. Keep the folder name `AltiumImporter`. It has to contain `AltiumImporter.py`, `AltiumImporter.manifest` and `lib/`.
+1. Download or clone this folder. Keep the folder name `PCBImporter`. It has to contain `PCBImporter.py`, `PCBImporter.manifest` and `lib/`.
 2. In Fusion: **Utilities → Add-Ins → Scripts and Add-Ins** (or press **Shift+S**).
-3. On the **Add-Ins** tab, click the **+** next to *My Add-Ins*, choose **Script or add-in from device**, and select the `AltiumImporter` folder.
-4. Select **AltiumImporter**, click **Run**, and tick **Run on Startup** if you want it loaded every time.
+3. On the **Add-Ins** tab, click the **+** next to *My Add-Ins*, choose **Script or add-in from device**, and select the `PCBImporter` folder.
+4. Select **PCBImporter**, click **Run**, and tick **Run on Startup** if you want it loaded every time.
 
 You can also copy the folder into Fusion's add-in directory and restart Fusion:
 - Windows: `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\`
@@ -90,9 +90,9 @@ You can cancel from the progress dialog at any time, and the geometry built so f
 ## Project layout
 
 ```
-AltiumImporter/
-├── AltiumImporter.py        # add-in entry point: command, dialog, progress
-├── AltiumImporter.manifest
+PCBImporter/
+├── PCBImporter.py        # add-in entry point: command, dialog, progress
+├── PCBImporter.manifest
 ├── icon.svg                 # add-in icon (Scripts and Add-Ins list)
 ├── resources/               # toolbar button PNGs rendered from icon.svg
 └── lib/
