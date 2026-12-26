@@ -23,11 +23,14 @@ if _LIB not in sys.path:
 import importlib  # noqa: E402
 import altium_pcbdoc  # noqa: E402
 import font_metrics  # noqa: E402
+import font_outline  # noqa: E402
+import text_layout  # noqa: E402
 import layer_geometry  # noqa: E402
 import fusion_layers  # noqa: E402
 import fusion_builder  # noqa: E402
 
-for _m in (altium_pcbdoc, font_metrics, layer_geometry, fusion_layers, fusion_builder):
+for _m in (altium_pcbdoc, font_metrics, font_outline, text_layout, layer_geometry, fusion_layers,
+           fusion_builder):
     importlib.reload(_m)
 
 CMD_ID = "altiumImporter_importPcbDoc"
