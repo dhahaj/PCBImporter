@@ -9,6 +9,7 @@ balanced tree of Boolean unions. Shapes that are not boxes or cylinders
 scratch design and copied in.
 """
 
+import copy
 import math
 
 import adsk.core
@@ -17,6 +18,7 @@ import adsk.fusion
 import layer_geometry as lg
 import font_metrics
 import font_outline
+import text_layout
 
 CM = 0.1
 P3 = adsk.core.Point3D.create
@@ -359,82 +361,30 @@ class LayerBuilder:
         not a text frame, or None. Altium stores the glyphs' bounding box with
         the text and anchors the text at its lower-left corner, so fitting
         Fusion's ink to it gives Altium's size and position whatever the font
-        metrics or stand-in font."""
-        if t.font_type != 1 or getattr(t, "frame", False):
+        metrics or stand-in font. The box saved with an inverted text is the
+        filled rectangle, so it also holds the border around the glyphs."""
+        if t.font_type != 1 or t.frame:
             return None
-        w, h = getattr(t, "box_w", 0.0), getattr(t, "box_h", 0.0)
+        w, h = t.box_w, t.box_h
+        if t.inverted:
+            w, h = w - 2 * t.border, h - 2 * t.border
         if w <= 1e-3 or h <= 1e-3:
             return None
         return w, h
 
     def text_solid(self, t, z0, z1):
         """Extruded text at its Altium position. Returns a temporary solid."""
-        font, sx = self._font_for(t)
-        outline = font == t.font_name and font in self.outline_fonts
-        cap, base_off = self._text_metrics(t)
-        box = self._ink_box(t)
-        if box:
-            base_off = 0.0           # the ink's bottom edge sits on the position
-        key = (t.text, round(cap, 4), font, outline, sx, t.bold, t.italic, t.mirrored,
-               round(z1 - z0, 5), box and (round(box[0], 4), round(box[1], 4)))
-        hit = self._text_cache.get(key)
-        if hit is None:
-            if outline:
-                try:
-                    base = self._outline_base(t, z1 - z0)
-                except Exception as e:
-                    # the font file can't be read either: use a stand-in font
-                    self.outline_fonts.discard(font)
-                    self.outline_errors[font] = _msg(e)
-                    self._mark_bad(t, font)
-                    return self.text_solid(t, z0, z1)
-            else:
-                base = self._sketch_base(t, font, cap, z1 - z0)
-                if base is _RETRY:
-                    return self.text_solid(t, z0, z1)
-            if base is None:
-                return None
-            fx, fy = sx, 1.0
-            if box:
-                # fit the ink to Altium's rectangle: height always, width
-                # too when a stand-in font replaces the one Altium used
-                bb = base.boundingBox
-                iw = (bb.maxPoint.x - bb.minPoint.x) / CM
-                ih = (bb.maxPoint.y - bb.minPoint.y) / CM
-                if iw > 1e-6 and ih > 1e-6 and 0.5 < box[1] / ih < 2:
-                    fy = box[1] / ih
-                    fx = fy
-                    if font != t.font_name and 0.5 < box[0] / iw < 2:
-                        fx = box[0] / iw
-            if abs(fx - 1.0) > 1e-6 or abs(fy - 1.0) > 1e-6:
-                # narrowed stand-in for a condensed font, or the ink fitted
-                # to Altium's box (scale about the origin)
-                m = adsk.core.Matrix3D.create()
-                m.setWithArray([fx, 0, 0, 0, 0, fy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
-                self.tb.transform(base, m)
-            # normalise: left ink edge at x=0 (right edge when mirrored);
-            # y=0 is the last line's baseline (Fusion's bottom alignment), or
-            # the ink's bottom edge when fitting Altium's box
-            bb = base.boundingBox
-            ink_w = (bb.maxPoint.x - bb.minPoint.x) / CM
-            dx = -bb.maxPoint.x if t.mirrored else -bb.minPoint.x
-            dy = -bb.minPoint.y if box else 0.0
-            m = adsk.core.Matrix3D.create()
-            m.translation = V3(dx, dy, 0)
-            self.tb.transform(base, m)
-            hit = (base, ink_w)
-            self._text_cache[key] = hit
-        base, ink_w = hit
-        lx, ly = self._text_offset(t, ink_w, base_off)
-        if t.mirrored:
-            lx = -lx
-        body = self.tb.copy(base)
+        depth = z1 - z0
+        if (t.frame and t.box_w > 0 and t.box_h > 0) or t.inverted:
+            body = self._block(t, depth)
+        else:
+            body = self._line(t, depth)
+        if body is None:
+            return None
         m = adsk.core.Matrix3D.create()
         a = math.radians(t.rotation)
         ca, sa = math.cos(a), math.sin(a)
         x, y = self.xy(t.x, t.y)
-        x += (ca * lx - sa * ly) * CM
-        y += (sa * lx + ca * ly) * CM
         m.setWithArray([ca, -sa, 0, x,
                         sa, ca, 0, y,
                         0, 0, 1, z0 * CM,
@@ -442,6 +392,164 @@ class LayerBuilder:
         if not self.tb.transform(body, m):
             return None
         return body
+
+    def _line(self, t, depth):
+        """A new solid for text without a frame, in the text's own unrotated
+        frame: its position at the origin, bottom at z=0."""
+        base = self._text_base(t, depth)
+        if base is None:
+            return None
+        body = self.tb.copy(base)
+        if not self._ink_box(t):
+            # no ink box: the baseline sits base_off above the position
+            self._move(body, 0, self._text_metrics(t)[1])
+        return body
+
+    def _move(self, body, dx, dy, dz=0.0):
+        m = adsk.core.Matrix3D.create()
+        m.translation = V3(dx * CM, dy * CM, dz * CM)
+        self.tb.transform(body, m)
+
+    def _block(self, t, depth):
+        """Text frames and inverted text, placed like _line.
+
+        A frame's text is wrapped and each line is built and justified on its
+        own. Inverted text is the filled rectangle (the frame, or the ink plus
+        its border) with the glyphs cut out of it.
+        """
+        # the glyphs that get cut out stick out of the slab at both faces
+        over = 0.01 if t.inverted else 0.0
+        glyphs = self._frame_lines(t, depth + 2 * over) if t.frame and t.box_w > 0 and t.box_h > 0 \
+            else [self._line(t, depth + 2 * over)]
+        glyphs = [g for g in glyphs if g is not None]
+        if not t.inverted:
+            merged = self.merge(glyphs)
+            for extra in merged[1:]:
+                self.tb.booleanOperation(merged[0], extra, UNION)
+            return merged[0] if merged else None
+        if t.frame and t.box_w > 0 and t.box_h > 0:
+            x0, y0, x1, y1 = 0.0, 0.0, t.box_w, t.box_h
+            if t.mirrored:
+                x0, x1 = -x1, -x0
+        elif glyphs:
+            bb = glyphs[0].boundingBox
+            x0, y0 = bb.minPoint.x / CM - t.border, bb.minPoint.y / CM - t.border
+            x1, y1 = bb.maxPoint.x / CM + t.border, bb.maxPoint.y / CM + t.border
+        else:
+            return None
+        slab = self.tb.createBox(adsk.core.OrientedBoundingBox3D.create(
+            P3((x0 + x1) / 2 * CM, (y0 + y1) / 2 * CM, depth / 2 * CM), V3(1, 0, 0), V3(0, 1, 0),
+            (x1 - x0) * CM, (y1 - y0) * CM, depth * CM))
+        for g in glyphs:
+            self._move(g, 0, 0, -over)
+            if not self.tb.booleanOperation(slab, g, DIFF):
+                self._fail("inverted text", "%r: letters could not be cut out" % t.text)
+        return slab
+
+    def _frame_lines(self, t, depth):
+        """Solids for the lines of a text frame."""
+        margin = text_layout.inner_margin(t.margin, t.box_w, t.box_h)
+
+        def single(s):
+            lt = copy.copy(t)
+            lt.text, lt.frame, lt.inverted, lt.box_w, lt.box_h = s, False, False, 0.0, 0.0
+            return self._text_base(lt, depth)
+
+        def extent(body):
+            bb = body.boundingBox
+            return ((bb.maxPoint.x - bb.minPoint.x) / CM, bb.maxPoint.y / CM, bb.minPoint.y / CM)
+
+        # Wrap by the widths of the font Altium used, read from its file. If
+        # that isn't there the stand-in's widths are only roughly right, so
+        # break a line only when it is clearly too long.
+        width, font = t.box_w - 2 * margin, None
+        if t.font_type == 1:
+            path, _ = font_metrics.font_file(t.font_name, t.bold, t.italic)
+            if path:
+                try:
+                    font = font_outline.load(path)
+                    font_outline.ink_width(font, t.text, t.height)
+                except Exception:
+                    font = None
+        if font is None:
+            width *= 1.15
+
+        def measure(s):
+            if font is not None:
+                return font_outline.ink_width(font, s, t.height)
+            body = single(s)
+            return extent(body)[0] if body is not None else 0.0
+
+        e_body = single("E")
+        e_h = extent(e_body)[1] if e_body is not None else self._text_metrics(t)[0]
+        bodies, sizes = [], []
+        for s in text_layout.wrap(t.text, width, measure):
+            body = single(s) if s.strip() else None
+            if body is None and s.strip():
+                self._fail("text", "%r: no geometry" % s)
+            bodies.append(body)
+            sizes.append(extent(body) if body is not None else (0.0, e_h, 0.0))
+        out = []
+        for body, (x, y) in zip(bodies, text_layout.place(sizes, e_h, t.box_w, t.box_h,
+                                                          t.margin, t.justify)):
+            if body is not None:
+                body = self.tb.copy(body)
+                self._move(body, -x if t.mirrored else x, y)
+                out.append(body)
+        return out
+
+    def _text_base(self, t, depth):
+        """Cached solid (don't modify it) for t.text without its frame, position
+        or rotation: left ink edge at x=0 (right edge when mirrored), bottom at
+        z=0. y=0 is the last line's baseline, or the ink's bottom edge when
+        fitted to Altium's ink box."""
+        font, sx = self._font_for(t)
+        outline = font == t.font_name and font in self.outline_fonts
+        cap = self._text_metrics(t)[0]
+        box = self._ink_box(t)
+        key = (t.text, round(cap, 4), font, outline, sx, t.bold, t.italic, t.mirrored,
+               round(depth, 5), box and (round(box[0], 4), round(box[1], 4)))
+        base = self._text_cache.get(key)
+        if base is not None:
+            return base
+        if outline:
+            try:
+                base = self._outline_base(t, depth)
+            except Exception as e:
+                # the font file can't be read either: use a stand-in font
+                self.outline_fonts.discard(font)
+                self.outline_errors[font] = _msg(e)
+                self._mark_bad(t, font)
+                return self._text_base(t, depth)
+        else:
+            base = self._sketch_base(t, font, cap, depth)
+            if base is _RETRY:
+                return self._text_base(t, depth)
+        if base is None:
+            return None
+        fx, fy = sx, 1.0
+        if box:
+            # fit the ink to Altium's rectangle: height always, width
+            # too when a stand-in font replaces the one Altium used
+            bb = base.boundingBox
+            iw = (bb.maxPoint.x - bb.minPoint.x) / CM
+            ih = (bb.maxPoint.y - bb.minPoint.y) / CM
+            if iw > 1e-6 and ih > 1e-6 and 0.5 < box[1] / ih < 2:
+                fy = box[1] / ih
+                fx = fy
+                if font != t.font_name and 0.5 < box[0] / iw < 2:
+                    fx = box[0] / iw
+        if abs(fx - 1.0) > 1e-6 or abs(fy - 1.0) > 1e-6:
+            # narrowed stand-in for a condensed font, or the ink fitted
+            # to Altium's box (scale about the origin)
+            m = adsk.core.Matrix3D.create()
+            m.setWithArray([fx, 0, 0, 0, 0, fy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+            self.tb.transform(base, m)
+        bb = base.boundingBox
+        self._move(base, -(bb.maxPoint.x if t.mirrored else bb.minPoint.x) / CM,
+                   -bb.minPoint.y / CM if box else 0.0)
+        self._text_cache[key] = base
+        return base
 
     def _sketch_base(self, t, font, cap, depth):
         """Text typed in a Fusion sketch with font and extruded by depth (mm).
@@ -563,30 +671,6 @@ class LayerBuilder:
         if wire_body is None or wire_body.wires.count == 0:
             return None
         return self._wires_solid([wire_body], z0, z1)
-
-    @staticmethod
-    def _text_offset(t, ink_w, base_off):
-        """Where the text block's left edge / last baseline goes, in mm, in
-        the text's own (unrotated, unmirrored) frame relative to its position."""
-        if not getattr(t, "frame", False) or t.box_w <= 0 or t.box_h <= 0:
-            return 0.0, base_off
-        n = t.text.count("\n") + 1
-        block_h = n * t.height
-        mg = min(t.margin, t.box_w / 2, t.box_h / 2)
-        col, row = divmod((t.justify or 3) - 1, 3)   # col 0 L/1 C/2 R, row 0 T/1 C/2 B
-        if col == 0:
-            lx = mg
-        elif col == 1:
-            lx = (t.box_w - ink_w) / 2
-        else:
-            lx = t.box_w - mg - ink_w
-        if row == 0:
-            bottom = t.box_h - mg - block_h
-        elif row == 1:
-            bottom = (t.box_h - block_h) / 2
-        else:
-            bottom = mg
-        return lx, bottom + base_off
 
     # -- assembly of a layer ---------------------------------------------------
     def union_all(self, prims, z0, z1, progress=None, extra=None):

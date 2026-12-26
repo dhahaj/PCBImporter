@@ -224,7 +224,8 @@ class Text:
                  "stroke_width", "font_type", "font_name", "bold", "italic",
                  "is_designator", "is_comment", "text", "inverted",
                  # text frame ("text box") support
-                 "frame", "box_w", "box_h", "margin", "justify")
+                 "frame", "box_w", "box_h", "margin", "justify",
+                 "border")      # "Margin Border": rim around inverted text
 
 
 class Body:
@@ -805,6 +806,7 @@ class PcbDocReader:
             t.is_comment = t.is_designator = t.bold = t.italic = t.inverted = False
             t.font_type, t.font_name = 0, ""
             t.frame, t.box_w, t.box_h, t.margin, t.justify = False, 0.0, 0.0, 0.0, 3
+            t.border = 0.0
             widx = None
             if n >= 123:
                 t.is_comment = r.u8() != 0
@@ -816,7 +818,7 @@ class PcbDocReader:
                 t.font_name = r.d[r.p:r.p + 64].decode("utf-16-le", "replace").split("\0")[0]
                 r.skip(64)
                 t.inverted = r.u8() != 0
-                margin = r.mm()
+                margin = t.border = r.mm()
                 widx = r.u32()
                 # layout fields as decoded by KiCad's Altium importer (ATEXT6)
                 try:
@@ -840,6 +842,10 @@ class PcbDocReader:
                     valid = r.u8() != 0 if rem >= 115 else False
                     t.justify = just if (valid and 1 <= just <= 9) else 3
                     t.margin = offset if offset_border else margin
+                    if t.inverted and t.margin <= 0:
+                        # older inverted rectangles: offset mode with no offset,
+                        # sized as the ink plus the border on each side
+                        t.margin = margin
                 except (struct.error, IndexError):
                     pass
             r.end_subrecord()
@@ -848,7 +854,7 @@ class PcbDocReader:
             legacy = r.d[r.p:r.p + ln].decode("latin-1")
             r.end_subrecord()
             t.text = table.get(widx, legacy) if widx is not None else legacy
-            t.text = t.text.replace("\r\n", "\n")
+            t.text = t.text.replace("\r\n", "\n").replace("\r", "\n")
             if t.font_type != 1:
                 t.inverted = False
             self.doc.texts.append(t)

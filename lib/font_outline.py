@@ -802,3 +802,9 @@ def text_shapes(font, text, height, mirrored=False, shear=0.0, tol_mm=0.004, min
             if shapes:
                 out.append(shapes)
     return out
+
+
+def ink_width(font, text, height):
+    """Width in mm of the ink of one line of text at Altium height (mm)."""
+    xs = [x + dx for contours, dx in font.layout(text)[0] for c in contours for x, _ in c]
+    return (max(xs) - min(xs)) * height / font.cell if xs else 0.0

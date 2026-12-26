@@ -77,7 +77,7 @@ You can cancel from the progress dialog at any time, and the geometry built so f
 
 - Only the outer copper layers are modelled. Inner layers, paste and mechanical layers are skipped.
 - Polygon pours use the poured shape Altium saved in the file. Repour in Altium before saving if the pours are stale.
-- Silkscreen text uses Arial for Altium's stroke font and the named font for TrueType text, so letter shapes differ slightly from Altium's stroke font. TrueType text is fitted to the glyph box Altium saves with each text and anchored at its lower-left corner like in Altium (older files without that box fall back to the font's own metrics), and text frames (text boxes) honour their justification and margin. Comments show the component's own comment string. Special strings that can't be resolved (such as `.Layer_Name`) are skipped, and inverted or barcode text is drawn as plain text.
+- Silkscreen text uses Arial for Altium's stroke font and the named font for TrueType text, so letter shapes differ slightly from Altium's stroke font. TrueType text is fitted to the glyph box Altium saves with each text and anchored at its lower-left corner like in Altium (older files without that box fall back to the font's own metrics), and text frames (text boxes) wrap their words at the frame's width and honour typed line breaks, justification and margin. Inverted TrueType text is built as its filled rectangle with the letters cut out. Comments show the component's own comment string. Special strings that can't be resolved (such as `.Layer_Name`) are skipped, and barcode text is drawn as plain text.
 - Solder mask is shown slightly transparent so you can see the copper underneath, like a real mask (darker and lighter presets are more opaque, as on real boards). To keep imports fast, the mask body overlaps the copper instead of being cut around it, and large polygon pours are kept as separate "copper pour" bodies. That looks the same but matters if you measure volumes or run interference checks; hide the mask and copper bodies for those.
 - Rectangular (square) holes are drilled as round holes.
 - Custom pad shapes get their mask opening by growing the shape with round corners, which can differ slightly from Altium at sharp outside corners.
@@ -99,6 +99,7 @@ PCBImporter/
     ├── altium_pcbdoc.py     # pure-Python PcbDoc reader (no Fusion dependency)
     ├── layer_geometry.py    # pure-Python copper/mask/silk shapes per layer
     ├── font_metrics.py      # reads installed font metrics to size TrueType text
+    ├── text_layout.py       # word wrap and line placement for text frames
     ├── font_outline.py      # reads glyph outlines (TrueType and CFF) for fonts Fusion can't extrude
     ├── fusion_builder.py    # turns the parsed board into Fusion geometry
     ├── fusion_layers.py     # fast solid modelling for the thin layers
